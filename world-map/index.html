@@ -285,6 +285,7 @@
     }
 
     const colors = loadColors();
+    colors.delete('undefined'); // once shared by every place without an id
     saveColors(); // so a converted older map keeps its color when the current color changes
 
     function isPreset(color) {
@@ -313,14 +314,19 @@
     let countriesData = null;
     const checkboxesById = new Map();
 
+    // A few places (Kosovo, Somaliland, N. Cyprus) have no id in the map data.
+    function countryId(d) {
+      return d.id ?? d.properties.name;
+    }
+
     function pluralize(n, singular, plural) {
       return `${n} ${n === 1 ? singular : plural}`;
     }
 
     function applyStyles() {
       countryPaths
-        .classed('colored', d => colors.has(String(d.id)))
-        .style('fill', d => colors.get(String(d.id)) ?? null);
+        .classed('colored', d => colors.has(countryId(d)))
+        .style('fill', d => colors.get(countryId(d)) ?? null);
       checkboxesById.forEach((checkbox, id) => {
         const color = colors.get(id);
         checkbox.checked = color !== undefined;
@@ -334,7 +340,6 @@
 
     // Clears a country that already has the current color; otherwise (re)paints it.
     function toggleCountry(id) {
-      id = String(id);
       if (colors.get(id) === currentColor) colors.delete(id);
       else colors.set(id, currentColor);
       saveColors();
@@ -406,7 +411,7 @@
         .data(countriesData.features)
         .join('path')
         .attr('d', exportPath)
-        .attr('fill', d => colors.get(String(d.id)) ?? baseFill)
+        .attr('fill', d => colors.get(countryId(d)) ?? baseFill)
         .attr('stroke', baseStroke)
         .attr('stroke-width', 0.5);
 
@@ -479,7 +484,7 @@
 
       listEl.innerHTML = '';
       sorted.forEach(d => {
-        const id = String(d.id);
+        const id = countryId(d);
         const li = document.createElement('li');
         const label = document.createElement('label');
         const checkbox = document.createElement('input');
@@ -521,7 +526,7 @@
         .attr('class', 'country')
         .attr('d', pathGenerator)
         .attr('data-name', d => d.properties.name)
-        .on('click', (event, d) => toggleCountry(d.id))
+        .on('click', (event, d) => toggleCountry(countryId(d)))
         .on('mousemove', (event, d) => showTooltip(event, d.properties.name))
         .on('mouseleave', hideTooltip);
 
