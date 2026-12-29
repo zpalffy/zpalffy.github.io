@@ -209,7 +209,7 @@
       <label for="export-size">Format
         <select id="export-size">
           <optgroup label="Screen (PNG)">
-            <option value="current">Current view</option>
+            <option value="window" id="export-window">Fit to my window</option>
             <option value="1920x1080">Desktop — 1920×1080</option>
             <option value="3840x2160">Desktop 4K — 3840×2160</option>
           </optgroup>
@@ -367,16 +367,20 @@
       statusEl.textContent = msg;
     }
 
+    // Twice the on-screen map size, so the image stays sharp.
+    function windowExportSize() {
+      return [mapWrapEl.clientWidth * 2, mapWrapEl.clientHeight * 2];
+    }
+
     function download() {
       const format = exportSizeEl.value;
       const isSvg = format === 'svg';
 
-      // SVG has no fixed resolution, so for both "current view" and "svg" we
+      // SVG has no fixed resolution, so for both "window" and "svg" we
       // just use the on-screen aspect ratio rather than a specific pixel target.
       let width, height;
-      if (format === 'current' || isSvg) {
-        width = mapWrapEl.clientWidth * 2;
-        height = mapWrapEl.clientHeight * 2;
+      if (format === 'window' || isSvg) {
+        [width, height] = windowExportSize();
       } else {
         [width, height] = format.split('x').map(Number);
       }
@@ -471,6 +475,7 @@
     }
 
     function openDownloadModal() {
+      document.getElementById('export-window').textContent = `Fit to my window — ${windowExportSize().join('×')}`;
       document.getElementById('download-modal').showModal();
     }
 
