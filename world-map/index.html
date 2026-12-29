@@ -65,8 +65,20 @@
 
     .actions { display: flex; gap: 0.5rem; align-items: center; flex-wrap: wrap; }
     .actions button { margin-bottom: 0; }
-    .actions label { font-size: 0.875rem; margin-bottom: 0; display: flex; align-items: center; gap: 0.4rem; }
-    .actions input[type="color"] { width: 2.5rem; height: 2.25rem; padding: 2px; margin-bottom: 0; cursor: pointer; }
+    .swatches { display: flex; align-items: center; gap: 0.5rem; margin-right: 0.5rem; font-size: 0.875rem; }
+    .swatches input {
+      appearance: none; -webkit-appearance: none; flex-shrink: 0;
+      width: 1.75rem; height: 1.75rem; padding: 0; margin: 0;
+      border: none; border-radius: 50%; cursor: pointer;
+    }
+    .swatches input[type="radio"] { background: var(--swatch); }
+    .swatches input:checked, .swatches input.active { box-shadow: 0 0 0 2px var(--pico-background-color), 0 0 0 4px var(--pico-color); }
+    .swatches input:focus-visible { outline: 2px solid var(--pico-primary); outline-offset: 5px; }
+    /* The rainbow ring marks this swatch as "pick your own" */
+    #custom-color { padding: 4px; background: conic-gradient(#ef4444, #eab308, #22c55e, #06b6d4, #6366f1, #d946ef, #ef4444); }
+    #custom-color::-webkit-color-swatch-wrapper { padding: 0; }
+    #custom-color::-webkit-color-swatch { border: none; border-radius: 50%; }
+    #custom-color::-moz-color-swatch { border: none; border-radius: 50%; }
 
     .content { flex: 1; min-height: 0; display: flex; gap: 1rem; }
 
@@ -113,8 +125,7 @@
     #map .country { stroke: var(--pico-form-element-border-color); stroke-width: 0.5; cursor: pointer; fill: #cbd5e1; transition: fill 0.1s; }
     @media (prefers-color-scheme: dark) { #map .country { fill: #3f3f46; } }
     #map .country:hover { fill-opacity: 0.75; }
-    #map .country.visited { fill: var(--visited-fill, #4f46e5); }
-    #map .country.visited:hover { fill-opacity: 1; }
+    #map .country.colored:hover { fill-opacity: 1; }
 
     #map-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--pico-muted-color); font-size: 0.875rem; font-style: italic; }
 
@@ -159,9 +170,16 @@
 
   <main>
     <div class="actions">
-      <label for="color">Fill color <input type="color" id="color" disabled></label>
+      <div class="swatches" id="swatches" role="radiogroup" aria-label="Color">
+        <span>Color</span>
+        <input type="radio" name="color" value="#4f46e5" style="--swatch: #4f46e5" aria-label="Indigo" title="Indigo" disabled>
+        <input type="radio" name="color" value="#16a34a" style="--swatch: #16a34a" aria-label="Green" title="Green" disabled>
+        <input type="radio" name="color" value="#f59e0b" style="--swatch: #f59e0b" aria-label="Amber" title="Amber" disabled>
+        <input type="radio" name="color" value="#e11d48" style="--swatch: #e11d48" aria-label="Red" title="Red" disabled>
+        <input type="color" id="custom-color" aria-label="Custom color" title="Custom color" disabled>
+      </div>
       <button id="clear-btn" class="outline secondary" onclick="clearAll()" disabled>Clear all</button>
-      <button id="download-btn" class="outline secondary" onclick="openDownloadModal()" disabled>Download</button>
+      <button id="download-btn" class="outline secondary" onclick="openDownloadModal()" disabled>Download map</button>
       <span id="status"></span>
     </div>
     <div class="content">
@@ -186,7 +204,7 @@
     <article>
       <header>
         <button aria-label="Close" rel="prev" onclick="document.getElementById('download-modal').close()"></button>
-        <strong>Download</strong>
+        <strong>Download map</strong>
       </header>
       <label for="export-size">Format
         <select id="export-size">
@@ -217,7 +235,7 @@
         <button aria-label="Close" rel="prev" onclick="document.getElementById('about-modal').close()"></button>
         <strong>Privacy &amp; About</strong>
       </header>
-      <p>Click a country to color it in — click again to remove it. Pick any color and download a PNG or SVG when you're done.</p>
+      <p>Pick a color, then click countries to color them in — click again to remove. Use different colors for whatever you like, and download a PNG or SVG when you're done.</p>
       <p>Your selections are saved locally in your browser (<code>localStorage</code>) so they're still here next time. Nothing is ever sent to a server.</p>
       <p>No accounts. No analytics. No tracking. No cookies.</p>
       <footer>
@@ -227,14 +245,18 @@
   </dialog>
 
   <script>
-    const STORAGE_KEY = 'world-map-visited';
+    const STORAGE_KEY = 'world-map-colors';
+    const LEGACY_STORAGE_KEY = 'world-map-visited'; // list of ids, from when the whole map shared one color
     const COLOR_KEY = 'world-map-color';
-    const DEFAULT_FILL_COLOR = '#4f46e5';
+    const CUSTOM_COLOR_KEY = 'world-map-custom-color';
+    const DEFAULT_COLOR = '#4f46e5';
+    const DEFAULT_CUSTOM_COLOR = '#06b6d4';
 
     const svg = d3.select('#map');
     const emptyEl = document.getElementById('map-empty');
     const statusEl = document.getElementById('status');
-    const colorInput = document.getElementById('color');
+    const swatchEls = [...document.querySelectorAll('#swatches input[type="radio"]')];
+    const customColorEl = document.getElementById('custom-color');
     const listEl = document.getElementById('country-list');
     const searchEl = document.getElementById('search');
     const searchClearEl = document.getElementById('search-clear');
@@ -244,16 +266,46 @@
     const tooltipEl = document.getElementById('tooltip');
     const mapWrapEl = document.querySelector('.map-wrap');
 
-    function loadVisited() {
+    let currentColor = localStorage.getItem(COLOR_KEY) || DEFAULT_COLOR;
+
+    // Map of country id -> color
+    function loadColors() {
       try {
-        return new Set(JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]'));
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) return new Map(Object.entries(JSON.parse(saved)));
+        const legacyIds = JSON.parse(localStorage.getItem(LEGACY_STORAGE_KEY) || '[]');
+        return new Map(legacyIds.map(id => [id, currentColor]));
       } catch {
-        return new Set();
+        return new Map();
       }
     }
 
-    let visited = loadVisited();
-    colorInput.value = localStorage.getItem(COLOR_KEY) || DEFAULT_FILL_COLOR;
+    function saveColors() {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(Object.fromEntries(colors)));
+    }
+
+    const colors = loadColors();
+    saveColors(); // so a converted older map keeps its color when the current color changes
+
+    function isPreset(color) {
+      return swatchEls.some(el => el.value === color);
+    }
+
+    customColorEl.value = localStorage.getItem(CUSTOM_COLOR_KEY)
+      || (isPreset(currentColor) ? DEFAULT_CUSTOM_COLOR : currentColor);
+
+    function showCurrentColor() {
+      swatchEls.forEach(el => { el.checked = el.value === currentColor; });
+      customColorEl.classList.toggle('active', !isPreset(currentColor));
+    }
+
+    function setCurrentColor(color) {
+      currentColor = color;
+      localStorage.setItem(COLOR_KEY, color);
+      showCurrentColor();
+    }
+
+    showCurrentColor();
 
     let countryPaths = null;
     let projection = null;
@@ -266,31 +318,44 @@
     }
 
     function applyStyles() {
-      document.documentElement.style.setProperty('--visited-fill', colorInput.value);
-      countryPaths.classed('visited', d => visited.has(String(d.id)));
-      checkboxesById.forEach((checkbox, id) => { checkbox.checked = visited.has(id); });
-      setStatus(`${pluralize(visited.size, 'country', 'countries')} selected`);
+      countryPaths
+        .classed('colored', d => colors.has(String(d.id)))
+        .style('fill', d => colors.get(String(d.id)) ?? null);
+      checkboxesById.forEach((checkbox, id) => {
+        const color = colors.get(id);
+        checkbox.checked = color !== undefined;
+        ['--pico-background-color', '--pico-border-color'].forEach(prop => {
+          if (color) checkbox.style.setProperty(prop, color);
+          else checkbox.style.removeProperty(prop);
+        });
+      });
+      setStatus(`${pluralize(colors.size, 'country', 'countries')} selected`);
     }
 
+    // Clears a country that already has the current color; otherwise (re)paints it.
     function toggleCountry(id) {
       id = String(id);
-      if (visited.has(id)) visited.delete(id);
-      else visited.add(id);
-      localStorage.setItem(STORAGE_KEY, JSON.stringify([...visited]));
+      if (colors.get(id) === currentColor) colors.delete(id);
+      else colors.set(id, currentColor);
+      saveColors();
       applyStyles();
     }
 
     function clearAll() {
-      if (visited.size === 0) return;
-      if (!confirm(`Clear all ${pluralize(visited.size, 'selected country', 'selected countries')}?`)) return;
-      visited.clear();
-      localStorage.setItem(STORAGE_KEY, '[]');
+      if (colors.size === 0) return;
+      if (!confirm(`Clear all ${pluralize(colors.size, 'selected country', 'selected countries')}?`)) return;
+      colors.clear();
+      saveColors();
       applyStyles();
     }
 
-    colorInput.addEventListener('input', () => {
-      localStorage.setItem(COLOR_KEY, colorInput.value);
-      applyStyles();
+    swatchEls.forEach(el => el.addEventListener('change', () => setCurrentColor(el.value)));
+
+    // Clicking selects the saved custom color right away; the picker then adjusts it.
+    customColorEl.addEventListener('click', () => setCurrentColor(customColorEl.value));
+    customColorEl.addEventListener('input', () => {
+      localStorage.setItem(CUSTOM_COLOR_KEY, customColorEl.value);
+      setCurrentColor(customColorEl.value);
     });
 
     function setStatus(msg) {
@@ -315,12 +380,12 @@
       // matches whatever the user is actually looking at (including dark mode)
       // and never drifts from the on-screen CSS.
       const anyPath = svg.select('path.country').node();
-      const unvisitedPath = svg.select('path.country:not(.visited)').node();
+      const uncoloredPath = svg.select('path.country:not(.colored)').node();
       const isDark = matchMedia('(prefers-color-scheme: dark)').matches;
       const baseStroke = anyPath ? getComputedStyle(anyPath).stroke : '#94a3b8';
-      const baseFill = unvisitedPath
-        ? getComputedStyle(unvisitedPath).fill
-        : (isDark ? '#3f3f46' : '#cbd5e1'); // fallback for the edge case where every country is selected
+      const baseFill = uncoloredPath
+        ? getComputedStyle(uncoloredPath).fill
+        : (isDark ? '#3f3f46' : '#cbd5e1'); // fallback for the edge case where every country is colored
       const backgroundColor = getComputedStyle(document.documentElement).backgroundColor;
 
       // Build a fresh, detached SVG re-projected at the chosen export size rather
@@ -341,7 +406,7 @@
         .data(countriesData.features)
         .join('path')
         .attr('d', exportPath)
-        .attr('fill', d => visited.has(String(d.id)) ? colorInput.value : baseFill)
+        .attr('fill', d => colors.get(String(d.id)) ?? baseFill)
         .attr('stroke', baseStroke)
         .attr('stroke-width', 0.5);
 
@@ -351,7 +416,7 @@
 
       if (isSvg) {
         const a = document.createElement('a');
-        a.download = 'visited-countries.svg';
+        a.download = 'country-map.svg';
         a.href = url;
         a.click();
         URL.revokeObjectURL(url);
@@ -368,7 +433,7 @@
         URL.revokeObjectURL(url);
 
         const a = document.createElement('a');
-        a.download = 'visited-countries.png';
+        a.download = 'country-map.png';
         a.href = canvas.toDataURL('image/png');
         a.click();
       };
@@ -480,7 +545,7 @@
     });
 
     function setControlsEnabled(enabled) {
-      colorInput.disabled = !enabled;
+      [...swatchEls, customColorEl].forEach(el => { el.disabled = !enabled; });
       clearBtnEl.disabled = !enabled;
       downloadBtnEl.disabled = !enabled;
       searchEl.disabled = !enabled;
